@@ -1,6 +1,6 @@
 [package]
 name = "lidctl"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 description = "Zero-dependency macOS CLI to inspect lid state, control clamshell sleep, and auto-lock display while keeping awake"
 license = "MIT"

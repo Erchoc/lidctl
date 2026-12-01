@@ -1,0 +1,36 @@
+# lidctl
+
+> Zero-dependency macOS CLI (pure Rust std) to inspect MacBook lid (clamshell) state, control lid-close sleep (`pmset disablesleep`), keep awake while allowing display auto-sleep/lock, and lock immediately on lid close.
+
+- Repository: https://github.com/Erchoc/lidctl
+- License: MIT
+- Platform: macOS (Apple Silicon & Intel universal binary)
+- Install (Homebrew): `brew install erchoc/tap/lidctl`
+- Install (Agent Skill): `npx skills add Erchoc/lidctl`
+
+## Core Commands
+
+- `lidctl status --json` — Full JSON status (`lid_closed`, `lid_state`, `sleep_disabled`, `power_source`, `battery_percent`, `display_sleep_minutes`, `screen_lock`).
+- `lidctl state --json` — Lid state JSON (`closed`, `state`, `causes_sleep`). Exit code `0` = closed, `1` = open, `2` = error.
+- `lidctl state -q` — Silent check for scripts (`0` = closed, `1` = open).
+- `lidctl sleep status --json` — Current clamshell sleep toggle (`sleep_disabled`, `clamshell_sleep`).
+- `lidctl sleep off [--scope all|ac|battery] [--non-interactive]` — Disable sleep on lid close (`pmset disablesleep 1`).
+- `lidctl sleep on [--scope all|ac|battery] [--non-interactive]` — Restore normal sleep on lid close (`pmset disablesleep 0`).
+- `lidctl keep-awake [--display-sleep <MIN>] [--scope all|ac|battery] [--lock-now] [--non-interactive]` — Keep awake on lid close while preserving automatic display sleep/lock.
+- `lidctl restore [--display-sleep <MIN>] [--scope all|ac|battery] [--non-interactive]` — Restore default sleep behavior.
+- `lidctl lock [--display-sleep]` — Lock screen immediately via `SACLockScreenImmediate` (no Accessibility permission required).
+- `lidctl watch [--interval <MS>] [--no-lock] [--no-display-sleep] [--on-close <CMD>]` — Watch lid transitions and auto-lock + sleep display on close.
+
+## Agent Usage Notes
+
+- Prefer `--json` for read operations (`status`, `state`, `sleep status`).
+- Pass `--non-interactive` (or `LIDCTL_NON_INTERACTIVE=1`) for write operations (`sleep on/off`, `keep-awake`, `restore`) in headless/non-TTY environments so `sudo -n` fails fast instead of hanging.
+- Never run `lidctl lock` unless explicitly requested by the user.
+- Remind users to run `lidctl restore` before putting a MacBook into a bag.
+
+## Docs
+
+- [README.md](https://github.com/Erchoc/lidctl/blob/main/README.md): English documentation
+- [README_CN.md](https://github.com/Erchoc/lidctl/blob/main/README_CN.md): Chinese documentation
+- [skills/lidctl/SKILL.md](https://github.com/Erchoc/lidctl/blob/main/skills/lidctl/SKILL.md): Agent Skill instructions
+- [CHANGELOG.md](https://github.com/Erchoc/lidctl/blob/main/CHANGELOG.md): Release history

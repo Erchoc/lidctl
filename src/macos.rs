@@ -309,16 +309,24 @@ pub fn parse_screen_lock_output(output: &str) -> ScreenLockPolicy {
     }
 }
 
-pub fn set_disable_sleep(scope: PowerScope, disable: bool) -> Result<(), String> {
+pub fn set_disable_sleep(
+    scope: PowerScope,
+    disable: bool,
+    non_interactive: bool,
+) -> Result<(), String> {
     let flag = scope.as_pmset_flag();
     let val = if disable { "1" } else { "0" };
-    run_pmset_privileged(&[flag, "disablesleep", val])
+    run_pmset_privileged(&[flag, "disablesleep", val], non_interactive)
 }
 
-pub fn set_display_sleep(scope: PowerScope, minutes: u32) -> Result<(), String> {
+pub fn set_display_sleep(
+    scope: PowerScope,
+    minutes: u32,
+    non_interactive: bool,
+) -> Result<(), String> {
     let flag = scope.as_pmset_flag();
     let val = minutes.to_string();
-    run_pmset_privileged(&[flag, "displaysleep", &val])
+    run_pmset_privileged(&[flag, "displaysleep", &val], non_interactive)
 }
 
 pub fn display_sleep_now() -> Result<(), String> {
@@ -381,7 +389,7 @@ fn is_root() -> bool {
     unsafe { geteuid() == 0 }
 }
 
-fn run_pmset_privileged(args: &[&str]) -> Result<(), String> {
+fn run_pmset_privileged(args: &[&str], non_interactive: bool) -> Result<(), String> {
     let status = if is_root() {
         Command::new("/usr/bin/pmset")
             .args(args)
@@ -392,17 +400,29 @@ fn run_pmset_privileged(args: &[&str]) -> Result<(), String> {
             .map_err(|e| format!("failed to run pmset: {e}"))?
     } else {
         let mut cmd = Command::new("/usr/bin/sudo");
+        if non_interactive {
+            cmd.arg("-n");
+        }
         cmd.arg("/usr/bin/pmset");
         cmd.args(args);
-        cmd.stdin(Stdio::inherit())
-            .stdout(Stdio::inherit())
-            .stderr(Stdio::inherit())
-            .status()
-            .map_err(|e| format!("failed to run sudo pmset: {e}"))?
+        cmd.stdin(if non_interactive {
+            Stdio::null()
+        } else {
+            Stdio::inherit()
+        })
+        .stdout(Stdio::inherit())
+        .stderr(Stdio::inherit())
+        .status()
+        .map_err(|e| format!("failed to run sudo pmset: {e}"))?
     };
 
     if status.success() {
         Ok(())
+    } else if non_interactive && !is_root() {
+        Err(format!(
+            "pmset {} requires root privileges (sudo -n failed). Run interactively with sudo, or allow passwordless /usr/bin/pmset in /etc/sudoers.d/lidctl.",
+            args.join(" ")
+        ))
     } else {
         Err(format!(
             "pmset {} failed with status {status}",

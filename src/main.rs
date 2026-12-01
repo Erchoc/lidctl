@@ -116,27 +116,40 @@ fn cmd_state(args: &[String]) -> Result<ExitCode, String> {
     }
 }
 
+fn env_non_interactive() -> bool {
+    matches!(
+        env::var("LIDCTL_NON_INTERACTIVE").ok().as_deref(),
+        Some("1" | "true" | "TRUE" | "yes" | "YES")
+    )
+}
+
 fn cmd_sleep(args: &[String]) -> Result<ExitCode, String> {
     if args.is_empty() || args[0] == "-h" || args[0] == "--help" {
         println!(
-            "Usage: lidctl sleep <on|off|status> [--scope all|ac|battery]\n\n  on      Restore normal sleep when lid is closed (pmset disablesleep 0)\n  off     Keep running when lid is closed (pmset disablesleep 1)\n  status  Show current clamshell sleep setting"
+            "Usage: lidctl sleep <on|off|status> [--scope all|ac|battery] [--non-interactive] [--json]\n\n  on      Restore normal sleep when lid is closed (pmset disablesleep 0)\n  off     Keep running when lid is closed (pmset disablesleep 1)\n  status  Show current clamshell sleep setting"
         );
         return Ok(ExitCode::SUCCESS);
     }
 
     let action = args[0].as_str();
     let mut scope = PowerScope::All;
+    let mut non_interactive = env_non_interactive();
+    let mut json = false;
     let mut i = 1;
     while i < args.len() {
         match args[i].as_str() {
             "--scope" | "-s" => {
                 i += 1;
-                let val = args.get(i).ok_or("--scope requires a value (all|ac|battery)")?;
+                let val = args
+                    .get(i)
+                    .ok_or("--scope requires a value (all|ac|battery)")?;
                 scope = PowerScope::parse(val)?;
             }
             "--ac" => scope = PowerScope::Ac,
             "--battery" => scope = PowerScope::Battery,
             "--all" => scope = PowerScope::All,
+            "--non-interactive" | "-n" => non_interactive = true,
+            "--json" | "-j" => json = true,
             other => return Err(format!("unknown option for sleep: {other}")),
         }
         i += 1;
@@ -145,14 +158,20 @@ fn cmd_sleep(args: &[String]) -> Result<ExitCode, String> {
     match action {
         "status" => {
             let power = macos::read_power_info()?;
-            if power.sleep_disabled {
+            if json {
+                println!(
+                    "{{\"sleep_disabled\":{},\"clamshell_sleep\":\"{}\"}}",
+                    power.sleep_disabled,
+                    if power.sleep_disabled { "off" } else { "on" }
+                );
+            } else if power.sleep_disabled {
                 println!("off (SleepDisabled = 1, lid close keeps Mac awake)");
             } else {
                 println!("on (SleepDisabled = 0, lid close sleeps normally)");
             }
         }
         "off" | "disable" => {
-            macos::set_disable_sleep(scope, true)?;
+            macos::set_disable_sleep(scope, true, non_interactive)?;
             println!(
                 "Clamshell sleep disabled (scope: {}, SleepDisabled = 1).",
                 scope.as_str()
@@ -160,7 +179,7 @@ fn cmd_sleep(args: &[String]) -> Result<ExitCode, String> {
             println!("Tip: run 'lidctl restore' when done so your Mac does not overheat in a bag.");
         }
         "on" | "enable" => {
-            macos::set_disable_sleep(scope, false)?;
+            macos::set_disable_sleep(scope, false, non_interactive)?;
             println!(
                 "Clamshell sleep restored (scope: {}, SleepDisabled = 0).",
                 scope.as_str()
@@ -180,13 +199,14 @@ fn cmd_keep_awake(args: &[String]) -> Result<ExitCode, String> {
     let mut scope = PowerScope::All;
     let mut display_sleep: Option<u32> = None;
     let mut lock_now = false;
+    let mut non_interactive = env_non_interactive();
 
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
             "-h" | "--help" => {
                 println!(
-                    "Usage: lidctl keep-awake [--display-sleep <MIN>] [--scope all|ac|battery] [--lock-now]\n\nDisables system sleep on lid close while keeping automatic display sleep enabled.\nIf --display-sleep is omitted and current displaysleep is 0, sets it to {DEFAULT_DISPLAY_SLEEP_MINUTES} minutes."
+                    "Usage: lidctl keep-awake [--display-sleep <MIN>] [--scope all|ac|battery] [--lock-now] [--non-interactive]\n\nDisables system sleep on lid close while keeping automatic display sleep enabled.\nIf --display-sleep is omitted and current displaysleep is 0, sets it to {DEFAULT_DISPLAY_SLEEP_MINUTES} minutes."
                 );
                 return Ok(ExitCode::SUCCESS);
             }
@@ -208,20 +228,23 @@ fn cmd_keep_awake(args: &[String]) -> Result<ExitCode, String> {
             }
             "--scope" | "-s" => {
                 i += 1;
-                let val = args.get(i).ok_or("--scope requires a value (all|ac|battery)")?;
+                let val = args
+                    .get(i)
+                    .ok_or("--scope requires a value (all|ac|battery)")?;
                 scope = PowerScope::parse(val)?;
             }
             "--ac" => scope = PowerScope::Ac,
             "--battery" => scope = PowerScope::Battery,
             "--all" => scope = PowerScope::All,
             "--lock-now" | "-l" => lock_now = true,
+            "--non-interactive" | "-n" => non_interactive = true,
             other => return Err(format!("unknown option for keep-awake: {other}")),
         }
         i += 1;
     }
 
     let before = macos::read_power_info()?;
-    macos::set_disable_sleep(scope, true)?;
+    macos::set_disable_sleep(scope, true, non_interactive)?;
 
     let target_display_sleep = match display_sleep {
         Some(m) => Some(m),
@@ -235,7 +258,7 @@ fn cmd_keep_awake(args: &[String]) -> Result<ExitCode, String> {
     };
 
     if let Some(mins) = target_display_sleep {
-        macos::set_display_sleep(scope, mins)?;
+        macos::set_display_sleep(scope, mins, non_interactive)?;
     }
 
     let after = macos::read_system_status()?;
@@ -253,12 +276,12 @@ fn cmd_keep_awake(args: &[String]) -> Result<ExitCode, String> {
             println!(
                 "  - Enable it in System Settings -> Lock Screen -> 'Require password after screen saver begins or display is turned off'."
             );
-            println!("  - Or run 'lidctl watch' to lock the screen immediately whenever you close the lid.");
+            println!(
+                "  - Or run 'lidctl watch' to lock the screen immediately whenever you close the lid."
+            );
         }
         ScreenLockPolicy::DelaySeconds(sec) if sec > 5 => {
-            println!(
-                "\nTip: macOS currently waits {sec}s after display sleep before locking."
-            );
+            println!("\nTip: macOS currently waits {sec}s after display sleep before locking.");
             println!(
                 "  For instant lock when closing the lid, run 'lidctl watch' (or set Lock Screen delay to Immediately)."
             );
@@ -278,13 +301,14 @@ fn cmd_keep_awake(args: &[String]) -> Result<ExitCode, String> {
 fn cmd_restore(args: &[String]) -> Result<ExitCode, String> {
     let mut scope = PowerScope::All;
     let mut display_sleep: Option<u32> = None;
+    let mut non_interactive = env_non_interactive();
 
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
             "-h" | "--help" => {
                 println!(
-                    "Usage: lidctl restore [--display-sleep <MIN>] [--scope all|ac|battery]\n\nRestores normal lid-close sleep behavior (pmset disablesleep 0)."
+                    "Usage: lidctl restore [--display-sleep <MIN>] [--scope all|ac|battery] [--non-interactive]\n\nRestores normal lid-close sleep behavior (pmset disablesleep 0)."
                 );
                 return Ok(ExitCode::SUCCESS);
             }
@@ -300,20 +324,23 @@ fn cmd_restore(args: &[String]) -> Result<ExitCode, String> {
             }
             "--scope" | "-s" => {
                 i += 1;
-                let val = args.get(i).ok_or("--scope requires a value (all|ac|battery)")?;
+                let val = args
+                    .get(i)
+                    .ok_or("--scope requires a value (all|ac|battery)")?;
                 scope = PowerScope::parse(val)?;
             }
             "--ac" => scope = PowerScope::Ac,
             "--battery" => scope = PowerScope::Battery,
             "--all" => scope = PowerScope::All,
+            "--non-interactive" | "-n" => non_interactive = true,
             other => return Err(format!("unknown option for restore: {other}")),
         }
         i += 1;
     }
 
-    macos::set_disable_sleep(scope, false)?;
+    macos::set_disable_sleep(scope, false, non_interactive)?;
     if let Some(mins) = display_sleep {
-        macos::set_display_sleep(scope, mins)?;
+        macos::set_display_sleep(scope, mins, non_interactive)?;
     }
 
     println!(
@@ -528,7 +555,8 @@ COMMANDS:
 COMMON OPTIONS:
     --scope <all|ac|battery>            Power scope for pmset changes (default: all)
     --display-sleep, -d <MIN>           Set display auto-sleep timeout in minutes
-    --json, -j                          Output JSON (status / state)
+    --non-interactive, -n               Fail fast if sudo requires a password (or set LIDCTL_NON_INTERACTIVE=1)
+    --json, -j                          Output JSON (status / state / sleep status)
     -h, --help                          Print help
     -V, --version                       Print version
 
