@@ -1,0 +1,18 @@
+[package]
+name = "lidctl"
+version = "0.1.0"
+edition = "2024"
+description = "Zero-dependency macOS CLI to inspect lid state, control clamshell sleep, and auto-lock display while keeping awake"
+license = "MIT"
+repository = "https://github.com/Erchoc/lidctl"
+keywords = ["macos", "clamshell", "lid", "pmset", "sleep"]
+categories = ["command-line-utilities", "os::macos-apis"]
+
+[dependencies]
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"

@@ -1,0 +1,60 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-macos:
+    name: Build macOS universal binary
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust targets
+        run: |
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+
+      - name: Run tests
+        run: cargo test
+
+      - name: Build arm64 & x86_64 release binaries
+        run: |
+          cargo build --release --target aarch64-apple-darwin
+          cargo build --release --target x86_64-apple-darwin
+
+      - name: Create macOS universal binary
+        run: |
+          mkdir -p dist
+          lipo -create \
+            target/aarch64-apple-darwin/release/lidctl \
+            target/x86_64-apple-darwin/release/lidctl \
+            -output dist/lidctl-macos-universal
+          chmod +x dist/lidctl-macos-universal
+          file dist/lidctl-macos-universal
+          shasum -a 256 dist/lidctl-macos-universal | tee dist/lidctl-macos-universal.sha256
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist/lidctl-macos-universal
+            dist/lidctl-macos-universal.sha256
+
+      - name: Notify erchoc/homebrew-tap
+        if: ${{ startsWith(github.ref, 'refs/tags/v') && secrets.TAP_DISPATCH_TOKEN != '' }}
+        env:
+          GH_TOKEN: ${{ secrets.TAP_DISPATCH_TOKEN }}
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          curl -fsSL -X POST \
+            -H "Accept: application/vnd.github+json" \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            https://api.github.com/repos/Erchoc/homebrew-tap/dispatches \
+            -d "{\"event_type\":\"release-published\",\"client_payload\":{\"tool\":\"lidctl\",\"tag\":\"${TAG_NAME}\"}}"
